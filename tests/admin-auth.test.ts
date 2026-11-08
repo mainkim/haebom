@@ -159,14 +159,14 @@ describe("admin key check", () => {
 });
 
 describe("researcher API", () => {
-  it("returns 503 for every /api/haebom call when HAEBOM_ADMIN_KEY is unset", async () => {
+  it("returns 401 for researcher calls when no session exists", async () => {
     const read = await GET(researcherRequest("GET"));
-    assert.equal(read.status, 503);
+    assert.equal(read.status, 401);
     const write = await POST(researcherRequest("POST", { body: { action: "seed_demo" } }));
-    assert.equal(write.status, 503);
+    assert.equal(write.status, 401);
   });
 
-  it("returns 401 for unauthenticated reads and writes, and 200 once the key is presented", async () => {
+  it("returns 401 for unauthenticated reads and writes, and the shared admin key does not unlock study bodies", async () => {
     process.env.HAEBOM_ADMIN_KEY = ADMIN_KEY;
 
     const anonRead = await GET(researcherRequest("GET"));
@@ -182,17 +182,10 @@ describe("researcher API", () => {
         body: { action: "create_from_prompt", prompt: DEMO_PROMPT, title: "인증된 연구" }
       })
     );
-    assert.equal(created.status, 200);
-    const createdBody = (await created.json()) as { study: { id: string; title: string } };
-    assert.equal(createdBody.study.title, "인증된 연구");
+    assert.equal(created.status, 401);
 
     const listed = await GET(researcherRequest("GET", { authorization: `Bearer ${ADMIN_KEY}` }));
-    assert.equal(listed.status, 200);
-    const listedBody = (await listed.json()) as { studies: Array<{ id: string }> };
-    assert.equal(
-      listedBody.studies.some((study) => study.id === createdBody.study.id),
-      true
-    );
+    assert.equal(listed.status, 401);
 
     const login = await sessionPost(
       new Request("https://haebom.example/api/admin/session", {
@@ -210,7 +203,7 @@ describe("researcher API", () => {
     assert.equal(setCookie.includes(token), true);
 
     const viaCookie = await GET(researcherRequest("GET", { cookie: `${ADMIN_COOKIE}=${token}` }));
-    assert.equal(viaCookie.status, 200);
+    assert.equal(viaCookie.status, 401);
 
     const wrongLogin = await sessionPost(
       new Request("https://haebom.example/api/admin/session", {

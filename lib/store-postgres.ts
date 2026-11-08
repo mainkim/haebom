@@ -1,5 +1,5 @@
 import type { DbShape } from "./types";
-import { emptyDb, nowIso } from "./store-shape";
+import { emptyDb, normalizeDb, nowIso } from "./store-shape";
 
 /**
  * Durable document store on Neon Postgres.
@@ -33,8 +33,8 @@ export interface DocumentDb {
 const MAX_ATTEMPTS = 8;
 
 function asDocument(raw: unknown): DbShape {
-  if (typeof raw === "string") return JSON.parse(raw) as DbShape;
-  if (raw && typeof raw === "object") return structuredClone(raw) as DbShape;
+  if (typeof raw === "string") return normalizeDb(JSON.parse(raw) as DbShape);
+  if (raw && typeof raw === "object") return normalizeDb(structuredClone(raw) as DbShape);
   throw new Error("Haebom document payload is missing");
 }
 

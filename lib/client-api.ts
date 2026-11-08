@@ -14,12 +14,13 @@ export async function api<T = unknown>(action: string, body: Record<string, unkn
   const res = await fetch("/api/haebom", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
+    credentials: "include",
     body: JSON.stringify({ action, ...body })
   });
   return (await readBody(res)) as T;
 }
 
 export async function listStudiesApi(): Promise<{ studies?: unknown }> {
-  const res = await fetch("/api/haebom", { cache: "no-store" });
+  const res = await fetch("/api/haebom", { cache: "no-store", credentials: "include" });
   return readBody(res);
 }

@@ -10,10 +10,10 @@ import {
 } from "fs";
 import path from "path";
 import type { DbShape } from "./types";
-import { emptyDb, nowIso } from "./store-shape";
+import { emptyDb, normalizeDb, nowIso } from "./store-shape";
 import { mutateHaebomDocument, neonDocumentDb, readHaebomDocument } from "./store-postgres";
 
-export { emptyDb, nowIso };
+export { emptyDb, normalizeDb, nowIso };
 
 const IS_SERVERLESS = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
 
@@ -130,7 +130,7 @@ function loadDbFromDisk(): DbShape {
     return db;
   }
   const raw = readFileSync(file, "utf8");
-  return JSON.parse(raw) as DbShape;
+  return normalizeDb(JSON.parse(raw) as DbShape);
 }
 
 function persistDb(db: DbShape) {

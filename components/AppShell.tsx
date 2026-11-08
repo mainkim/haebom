@@ -162,7 +162,7 @@ function ResearcherShell({ children }: { children: ReactNode }) {
               className="outline-btn"
               type="button"
               onClick={async () => {
-                await fetch("/api/admin/session", { method: "DELETE" });
+                await fetch("/api/haebom/auth/logout", { method: "POST", credentials: "include" });
                 window.location.assign("/");
               }}
             >

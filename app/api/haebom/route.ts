@@ -1,5 +1,4 @@
 import { NextResponse } from "next/server";
-import { authorizeAdmin } from "@/lib/admin-auth";
 import {
   applyDemoFixes,
   applyGroundedStimuli,
@@ -11,6 +10,7 @@ import {
   expandStudyLineageFromDoi,
   getDataOverview,
   getParticipantTimeline,
+  getStudy,
   getStudyBundle,
   getStudyLineage,
   ingestEvents,
@@ -28,31 +28,49 @@ import {
   seedSourceLibrary,
   submitForReview,
   submitStep,
+  updateDraftMeta,
   updateDraftSpec,
   getRuntime
 } from "@/lib/study-service";
 import { buildExports, buildXlsxBase64 } from "@/lib/export";
 import { compareConditions, runQa } from "@/lib/qa";
 import { DEMO_PROMPT } from "@/lib/ai/generator";
+import { applyCors } from "@/lib/miniapp-cors";
+import {
+  claimUnownedStudies,
+  legacyClaimEnabled,
+  participantAction,
+  readResearcher,
+  studyOwnedBy,
+  withResearcherDb
+} from "@/lib/researcher-auth";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-function unauthorized(req: Request) {
-  const decision = authorizeAdmin({
-    cookieHeader: req.headers.get("cookie"),
-    authorization: req.headers.get("authorization")
-  });
-  if (decision.ok) return null;
-  const res = NextResponse.json({ error: decision.error }, { status: decision.status });
-  res.headers.set("Cache-Control", "no-store");
+function json(req: Request, body: unknown, status = 200) {
+  const res = NextResponse.json(body, { status });
+  applyCors(req, res.headers, "GET, POST, OPTIONS");
   return res;
 }
 
+export function OPTIONS(req: Request) {
+  const res = new NextResponse(null, { status: 204 });
+  applyCors(req, res.headers, "GET, POST, OPTIONS");
+  return res;
+}
+
+async function ownedOrNull(researcherId: string, studyId: unknown) {
+  if (typeof studyId !== "string" || !studyId) return null;
+  const study = await getStudy(studyId);
+  if (!studyOwnedBy(study, researcherId)) return null;
+  return study;
+}
+
 export async function GET(req: Request) {
-  const denied = unauthorized(req);
-  if (denied) return denied;
-  const studies = await listStudies();
+  const researcher = await readResearcher(req.headers);
+  if (!researcher) return json(req, { error: "인증이 필요합니다." }, 401);
+  const studies = (await listStudies()).filter((s) => s.ownerResearcherId === researcher.id);
   const rows = await Promise.all(
     studies.map(async (s) => {
       const bundle = await getStudyBundle(s.id);
@@ -68,14 +86,37 @@ export async function GET(req: Request) {
       };
     })
   );
-  return NextResponse.json({ studies: rows, demoPrompt: DEMO_PROMPT, demoMode: true });
+  return json(req, { studies: rows, demoPrompt: DEMO_PROMPT, demoMode: true });
 }
 
 export async function POST(req: Request) {
-  const denied = unauthorized(req);
-  if (denied) return denied;
-  const body = await req.json();
-  const action = body.action as string;
+  let body: Record<string, any>;
+  try {
+    const parsed = await req.json();
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return json(req, { error: "잘못된 요청입니다." }, 400);
+    }
+    body = parsed as Record<string, any>;
+  } catch {
+    return json(req, { error: "잘못된 요청입니다." }, 400);
+  }
+  const action = typeof body.action === "string" ? body.action : "";
+
+  let researcherId: string | null = null;
+  if (!participantAction(action)) {
+    const researcher = await readResearcher(req.headers);
+    if (!researcher) return json(req, { error: "인증이 필요합니다." }, 401);
+    researcherId = researcher.id;
+    if (typeof body.studyId === "string" && !(await ownedOrNull(researcher.id, body.studyId))) {
+      return json(req, { error: "Not found" }, 404);
+    }
+    if (action === "timeline") {
+      const participantId = typeof body.participantId === "string" ? body.participantId : "";
+      const timeline = participantId ? await getParticipantTimeline(participantId) : null;
+      const study = timeline ? await getStudy(timeline.participant.studyId) : null;
+      if (!studyOwnedBy(study, researcher.id)) return json(req, { error: "Not found" }, 404);
+    }
+  }
 
   try {
     switch (action) {
@@ -83,22 +124,42 @@ export async function POST(req: Request) {
         const result = await createStudyFromPrompt(body.prompt, {
           title: body.title,
           targetN: body.targetN,
-          isDemo: body.isDemo
+          isDemo: body.isDemo,
+          ownerResearcherId: researcherId ?? undefined
         });
-        return NextResponse.json(result);
+        return json(req, result);
       }
       case "seed_demo": {
-        const result = await seedDemoStudy();
-        return NextResponse.json(result);
+        const result = await seedDemoStudy({ ownerResearcherId: researcherId ?? undefined });
+        return json(req, result);
+      }
+      case "claim_legacy": {
+        if (!legacyClaimEnabled() || !researcherId) {
+          return json(req, { error: "Not found" }, 404);
+        }
+        const claimed = await withResearcherDb((db) => claimUnownedStudies(db, researcherId!));
+        return json(req, { claimed });
+      }
+      case "update_draft_meta": {
+        return json(
+          req,
+          await updateDraftMeta(String(body.studyId), {
+            title: typeof body.title === "string" ? body.title : undefined,
+            researchQuestion: typeof body.researchQuestion === "string" ? body.researchQuestion : undefined,
+            hypotheses: Array.isArray(body.hypotheses)
+              ? (body.hypotheses as unknown[]).filter((item): item is string => typeof item === "string")
+              : undefined
+          })
+        );
       }
       case "get_bundle": {
         const bundle = await getStudyBundle(body.studyId);
-        if (!bundle) return NextResponse.json({ error: "Not found" }, { status: 404 });
+        if (!bundle) return json(req, { error: "Not found" }, 404);
         const diffs = compareConditions(bundle.draft?.spec ?? bundle.current!.spec);
         const qa = runQa(bundle.draft?.spec ?? bundle.current!.spec, {
           publishedLocked: bundle.draft?.status === "published"
         });
-        return NextResponse.json({ ...bundle, diffs, qa });
+        return json(req, { ...bundle, diffs, qa });
       }
       case "update_stimulus": {
         const result = await updateDraftSpec(body.studyId, (spec) => {
@@ -107,7 +168,7 @@ export async function POST(req: Request) {
           Object.assign(stim, body.patch);
           return spec;
         });
-        return NextResponse.json(result);
+        return json(req, result);
       }
       case "update_measure": {
         const result = await updateDraftSpec(body.studyId, (spec) => {
@@ -116,36 +177,37 @@ export async function POST(req: Request) {
           Object.assign(m, body.patch);
           return spec;
         });
-        return NextResponse.json(result);
+        return json(req, result);
       }
       case "apply_demo_fixes": {
-        return NextResponse.json(await applyDemoFixes(body.studyId));
+        return json(req, await applyDemoFixes(body.studyId));
       }
       case "submit_review": {
-        return NextResponse.json(await submitForReview(body.studyId));
+        return json(req, await submitForReview(body.studyId));
       }
       case "approve": {
-        return NextResponse.json(await approveStudy(body.studyId, { forceClearBlockers: body.forceClearBlockers }));
+        return json(req, await approveStudy(body.studyId, { forceClearBlockers: body.forceClearBlockers }));
       }
       case "publish": {
-        return NextResponse.json(await publishStudy(body.studyId));
+        return json(req, await publishStudy(body.studyId));
       }
       case "new_draft": {
-        return NextResponse.json(await createNewDraftFromPublished(body.studyId));
+        return json(req, await createNewDraftFromPublished(body.studyId));
       }
       case "join": {
-        return NextResponse.json(await joinStudy(body.joinCode, body.channel ?? "web"));
+        return json(req, await joinStudy(body.joinCode, body.channel ?? "web"));
       }
       case "runtime": {
         const runtime = await getRuntime(body.participantId);
-        if (!runtime) return NextResponse.json({ error: "Not found" }, { status: 404 });
-        return NextResponse.json(runtime);
+        if (!runtime) return json(req, { error: "Not found" }, 404);
+        return json(req, runtime);
       }
       case "consent": {
-        return NextResponse.json(await recordConsent(body.participantId));
+        return json(req, await recordConsent(body.participantId));
       }
       case "submit_step": {
-        return NextResponse.json(
+        return json(
+          req,
           await submitStep({
             participantId: body.participantId,
             stepId: body.stepId,
@@ -157,31 +219,38 @@ export async function POST(req: Request) {
         );
       }
       case "events": {
-        return NextResponse.json(await ingestEvents(body.events ?? []));
+        return json(req, await ingestEvents(body.events ?? []));
       }
       case "data_overview": {
         const data = await getDataOverview(body.studyId);
-        if (!data) return NextResponse.json({ error: "Not found" }, { status: 404 });
-        return NextResponse.json(data);
+        if (!data) return json(req, { error: "Not found" }, 404);
+        const participants = data.participants.map((participant) => ({
+          id: participant.id,
+          sessionId: participant.sessionId,
+          createdAt: participant.createdAt
+        }));
+        return json(req, { ...data, participants });
       }
       case "timeline": {
         const data = await getParticipantTimeline(body.participantId);
-        if (!data) return NextResponse.json({ error: "Not found" }, { status: 404 });
-        return NextResponse.json(data);
+        if (!data) return json(req, { error: "Not found" }, 404);
+        const { externalAuthRef: _hidden, ...participant } = data.participant;
+        return json(req, { ...data, participant });
       }
       case "export": {
         const files = await buildExports(body.studyId);
-        return NextResponse.json(files);
+        return json(req, files);
       }
       case "export_xlsx": {
         const xlsx = await buildXlsxBase64(body.studyId);
-        return NextResponse.json(xlsx);
+        return json(req, xlsx);
       }
       case "duplicate": {
-        return NextResponse.json(await duplicateStudy(body.studyId));
+        return json(req, await duplicateStudy(body.studyId));
       }
       case "add_source": {
-        return NextResponse.json(
+        return json(
+          req,
           await addStudySource(body.studyId, {
             title: body.title,
             text: body.text,
@@ -193,32 +262,34 @@ export async function POST(req: Request) {
         );
       }
       case "remove_source": {
-        return NextResponse.json(await removeStudySource(body.studyId, body.sourceId));
+        return json(req, await removeStudySource(body.studyId, body.sourceId));
       }
       case "link_sources": {
-        return NextResponse.json(
+        return json(
+          req,
           await linkStudySources(body.studyId, body.fromSourceId, body.toSourceId, body.note)
         );
       }
       case "lineage": {
         const data = await getStudyLineage(body.studyId);
-        if (!data) return NextResponse.json({ error: "Not found" }, { status: 404 });
-        return NextResponse.json(data);
+        if (!data) return json(req, { error: "Not found" }, 404);
+        return json(req, data);
       }
       case "preview_grounded_stimuli": {
-        return NextResponse.json(await previewGroundedStimuli(body.studyId, body.query));
+        return json(req, await previewGroundedStimuli(body.studyId, body.query));
       }
       case "apply_grounded_stimuli": {
-        return NextResponse.json(await applyGroundedStimuli(body.studyId, body.query));
+        return json(req, await applyGroundedStimuli(body.studyId, body.query));
       }
       case "seed_source_library": {
-        return NextResponse.json(await seedSourceLibrary(body.studyId));
+        return json(req, await seedSourceLibrary(body.studyId));
       }
       case "expand_lineage": {
         if (!body.doi || typeof body.doi !== "string") {
-          return NextResponse.json({ error: "doi required" }, { status: 400 });
+          return json(req, { error: "doi required" }, 400);
         }
-        return NextResponse.json(
+        return json(
+          req,
           await expandStudyLineageFromDoi(body.studyId, body.doi, {
             refLimit: body.refLimit,
             citeLimit: body.citeLimit,
@@ -228,17 +299,17 @@ export async function POST(req: Request) {
       }
       case "search_literature": {
         if (!body.query || typeof body.query !== "string") {
-          return NextResponse.json({ error: "query required" }, { status: 400 });
+          return json(req, { error: "query required" }, 400);
         }
-        return NextResponse.json(await searchStudyLiterature(body.studyId, body.query));
+        return json(req, await searchStudyLiterature(body.studyId, body.query));
       }
       case "run_literature_copilot": {
-        return NextResponse.json(await runStudyLiteratureCopilot(body.studyId, body.query));
+        return json(req, await runStudyLiteratureCopilot(body.studyId, body.query));
       }
       case "update_listing": {
         const listing = body.listing === "public" || body.listing === "private" ? body.listing : undefined;
         if (body.listing !== undefined && listing === undefined) {
-          return NextResponse.json({ error: "listing must be public or private" }, { status: 400 });
+          return json(req, { error: "listing must be public or private" }, 400);
         }
         const minutes =
           body.estimatedMinutes === null || body.estimatedMinutes === ""
@@ -246,7 +317,8 @@ export async function POST(req: Request) {
             : body.estimatedMinutes === undefined
               ? undefined
               : Number(body.estimatedMinutes);
-        return NextResponse.json(
+        return json(
+          req,
           await updateStudyListing(body.studyId, {
             listing,
             publicDescription: typeof body.publicDescription === "string" ? body.publicDescription : undefined,
@@ -255,10 +327,10 @@ export async function POST(req: Request) {
         );
       }
       default:
-        return NextResponse.json({ error: `Unknown action: ${action}` }, { status: 400 });
+        return json(req, { error: `Unknown action: ${action}` }, 400);
     }
   } catch (err) {
     const message = err instanceof Error ? err.message : "Unknown error";
-    return NextResponse.json({ error: message }, { status: 400 });
+    return json(req, { error: message }, 400);
   }
 }

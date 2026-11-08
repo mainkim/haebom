@@ -28,7 +28,7 @@ npm run dev
 
 Open `http://localhost:3000`
 
-연구자 화면과 `POST /api/haebom`은 `HAEBOM_ADMIN_KEY`가 있어야 열립니다. 키가 없거나 16자보다 짧으면 요청은 503으로 거절됩니다. 웹에서는 입장 화면에 키를 입력하고, 서버는 그 값 대신 httpOnly 쿠키를 남깁니다. 스크립트는 `Authorization: Bearer <key>`를 쓸 수 있습니다. 로컬에서는 `.env.local`에 넣고, Vercel에는 같은 이름의 환경 변수로 넣습니다. 예시 값은 `.env.example`만 보고, 실제 키는 커밋하지 않습니다.
+연구자 화면은 이메일 일회용 코드로 열립니다. `POST /api/haebom/auth/request-code`가 코드를 만들고, 프로덕션에서는 Resend(`RESEND_API_KEY`, `HAEBOM_AUTH_EMAIL_FROM`)로만 보냅니다. 코드 원문은 저장하지 않고, 프로덕션 JSON에도 넣지 않습니다. 검증에 성공하면 연구자 계정이 생기고 `haebom_researcher` httpOnly 쿠키와 bearer 토큰이 발급됩니다. 연구 조회·수정은 그 세션의 `ownerResearcherId`와 맞는 연구만 됩니다. 공유 `HAEBOM_ADMIN_KEY`는 연구 본문을 열지 않습니다. 로컬 `NODE_ENV=development`에서는 화면 확인용으로 `devCode`가 응답에 포함될 수 있습니다. `HAEBOM_AUTH_DEV_ECHO`는 프로덕션에 넣지 않습니다.
 
 참가자 미니앱은 `GET /api/haebom/open`으로 공개된 연구의 제목·짧은 설명·예상 시간·참여 코드만 읽고, 참여는 `POST /api/participant`로 합니다. 두 경로 모두 키 없이 동작하고, 조건 배정·다른 참가자의 응답·연구자용 목록·토스 사용자 식별자는 내려주지 않습니다. `listing: "private"`인 연구는 목록에서 빠지고 참여 코드로만 들어옵니다.
 

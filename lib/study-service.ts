@@ -52,7 +52,10 @@ export async function getStudyBundle(studyId: string) {
   });
 }
 
-export async function createStudyFromPrompt(prompt: string, opts?: { title?: string; targetN?: number; isDemo?: boolean }) {
+export async function createStudyFromPrompt(
+  prompt: string,
+  opts?: { title?: string; targetN?: number; isDemo?: boolean; ownerResearcherId?: string }
+) {
   const spec = await generateStudyDraft(prompt);
   if (opts?.title) spec.title = opts.title;
   await enrichDraftWithLiterature(spec, prompt, { expand: false, searchLimit: 6, timeoutMs: 10_000 });
@@ -73,6 +76,7 @@ export async function createStudyFromPrompt(prompt: string, opts?: { title?: str
       currentVersionId: versionId,
       latestDraftVersionId: versionId,
       isDemo: opts?.isDemo ?? false,
+      ownerResearcherId: opts?.ownerResearcherId,
       listing: "public"
     };
     const version: StudyVersion = {
@@ -123,6 +127,25 @@ export async function submitForReview(studyId: string) {
     study.status = "review";
     study.updatedAt = nowIso();
     return { study, version };
+  });
+}
+
+export async function updateDraftMeta(
+  studyId: string,
+  patch: { title?: string; researchQuestion?: string; hypotheses?: string[] }
+) {
+  return updateDraftSpec(studyId, (spec) => {
+    if (typeof patch.title === "string" && patch.title.trim()) spec.title = patch.title.trim().slice(0, 200);
+    if (typeof patch.researchQuestion === "string") spec.researchQuestion = patch.researchQuestion.trim().slice(0, 2000);
+    if (Array.isArray(patch.hypotheses)) {
+      spec.hypotheses = patch.hypotheses
+        .filter((item): item is string => typeof item === "string")
+        .map((item) => item.trim())
+        .filter(Boolean)
+        .slice(0, 12)
+        .map((item) => item.slice(0, 500));
+    }
+    return spec;
   });
 }
 
@@ -754,11 +777,16 @@ export async function getParticipantTimeline(participantId: string) {
   });
 }
 
-export async function seedDemoStudy() {
-  // Reset demo studies then create fresh published demo
+export async function seedDemoStudy(opts?: { ownerResearcherId?: string }) {
+  // Reset demo studies then create a fresh published demo.
+  // With an owner, only that owner's demos are replaced.
   await withDb((db) => {
-    const demoIds = new Set(db.studies.filter((s) => s.isDemo).map((s) => s.id));
-    db.studies = db.studies.filter((s) => !s.isDemo);
+    const demoIds = new Set(
+      db.studies
+        .filter((s) => s.isDemo && (!opts?.ownerResearcherId || s.ownerResearcherId === opts.ownerResearcherId))
+        .map((s) => s.id)
+    );
+    db.studies = db.studies.filter((s) => !demoIds.has(s.id));
     db.versions = db.versions.filter((v) => !demoIds.has(v.studyId));
     db.participants = db.participants.filter((p) => !demoIds.has(p.studyId));
     db.sessions = db.sessions.filter((s) => !demoIds.has(s.studyId));
@@ -783,7 +811,11 @@ export async function seedDemoStudy() {
     db.meta.demoMode = true;
   });
 
-  const { study } = await createStudyFromPrompt(DEMO_PROMPT, { isDemo: true, targetN: 80 });
+  const { study } = await createStudyFromPrompt(DEMO_PROMPT, {
+    isDemo: true,
+    targetN: 80,
+    ownerResearcherId: opts?.ownerResearcherId
+  });
   await seedSourceLibrary(study.id);
   await applyDemoFixes(study.id);
   try {
@@ -863,6 +895,7 @@ export async function duplicateStudy(studyId: string) {
       currentVersionId: newVersionId,
       latestDraftVersionId: newVersionId,
       isDemo: false,
+      ownerResearcherId: source.ownerResearcherId,
       listing: source.listing,
       publicDescription: source.publicDescription,
       estimatedMinutes: source.estimatedMinutes

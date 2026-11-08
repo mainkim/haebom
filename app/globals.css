@@ -1329,6 +1329,26 @@ button {
   margin: 0 0 18px;
 }
 
+.researcher-session-bar {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 16px;
+  background: #f7f8fa;
+  color: #4e5968;
+  font-size: 14px;
+}
+
+.researcher-session-bar button {
+  min-height: 36px;
+  border: 0;
+  background: transparent;
+  color: #316bff;
+  font-weight: 700;
+  cursor: pointer;
+}
+
 .alert {
   border-radius: 12px;
   padding: 0.75rem 0.9rem;
