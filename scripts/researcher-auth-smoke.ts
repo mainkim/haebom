@@ -152,14 +152,26 @@ async function main() {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      Origin: "https://haebomlab.apps.tossmini.com",
+      Origin: "https://haebomstudio.apps.tossmini.com",
       Authorization: `Bearer ${owner.token}`
     },
     body: JSON.stringify({ action: "get_bundle", studyId: study.id })
   });
   assert(cors.status === 200, "owner bundle failed");
-  assert(cors.headers.get("access-control-allow-origin") === "https://haebomlab.apps.tossmini.com", "cors origin missing");
+  assert(cors.headers.get("access-control-allow-origin") === "https://haebomstudio.apps.tossmini.com", "cors origin missing");
   assert(cors.headers.get("access-control-allow-headers") === "Content-Type, Authorization", "cors authorization header missing");
+
+  const retired = await call(POST, "http://localhost/api/haebom", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Origin: "https://haebomlab.apps.tossmini.com",
+      Authorization: `Bearer ${owner.token}`
+    },
+    body: JSON.stringify({ action: "get_bundle", studyId: study.id })
+  });
+  assert(retired.status === 200, "owner bundle failed for a disallowed origin");
+  assert(retired.headers.get("access-control-allow-origin") === null, "retired haebomlab origin was still allowed");
 
   env.NODE_ENV = "production";
   delete env.HAEBOM_AUTH_DEV_ECHO;

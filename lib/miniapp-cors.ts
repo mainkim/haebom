@@ -1,14 +1,14 @@
 /**
- * CORS for the researcher mini-app (haebomlab) and the participant mini-app (haebomresearch).
+ * CORS for the researcher mini-app (haebomstudio) and the participant mini-app (haebomresearch).
  * Apps in Toss hosts, SDK 3.1+:
  * https://<appName>.apps.tossmini.com
  * https://<appName>.private-apps.tossmini.com
  *
  * HAEBOM_AIT_APP_NAME is already the participant app in this repo. It adds names;
- * it does not replace haebomlab, or the researcher bundle would lose Authorization.
+ * it does not replace haebomstudio, or the researcher bundle would lose Authorization.
  */
 
-const DEFAULT_APP_NAMES = ["haebomlab", "haebomresearch"];
+const DEFAULT_APP_NAMES = ["haebomstudio", "haebomresearch"];
 
 function appNames(env: NodeJS.ProcessEnv): string[] {
   const names = new Set(DEFAULT_APP_NAMES);

@@ -158,10 +158,13 @@ describe("researcher auth", () => {
     assert.equal(participantAction("runtime"), true);
     assert.equal(participantAction("get_bundle"), false);
     assert.equal(participantAction("data_overview"), false);
-    assert.equal(originAllowed("https://haebomlab.apps.tossmini.com", { NODE_ENV: "production" }), true);
-    assert.equal(originAllowed("https://haebomlab.private-apps.tossmini.com", { NODE_ENV: "production" }), true);
+    assert.equal(originAllowed("https://haebomstudio.apps.tossmini.com", { NODE_ENV: "production" }), true);
+    assert.equal(originAllowed("https://haebomstudio.private-apps.tossmini.com", { NODE_ENV: "production" }), true);
+    assert.equal(originAllowed("https://haebomresearch.apps.tossmini.com", { NODE_ENV: "production" }), true);
+    assert.equal(originAllowed("https://haebomresearch.private-apps.tossmini.com", { NODE_ENV: "production" }), true);
+    assert.equal(originAllowed("https://haebomlab.apps.tossmini.com", { NODE_ENV: "production" }), false);
     assert.equal(
-      originAllowed("https://haebomlab.apps.tossmini.com", {
+      originAllowed("https://haebomstudio.apps.tossmini.com", {
         NODE_ENV: "production",
         HAEBOM_AIT_APP_NAME: "haebomresearch"
       }),
@@ -173,13 +176,13 @@ describe("researcher auth", () => {
     const headers = new Headers();
     applyCors(
       new Request("https://haebom-api.vercel.app/api/haebom", {
-        headers: { origin: "https://haebomlab.private-apps.tossmini.com" }
+        headers: { origin: "https://haebomstudio.private-apps.tossmini.com" }
       }),
       headers,
       "GET, POST, OPTIONS",
       { NODE_ENV: "production" }
     );
-    assert.equal(headers.get("access-control-allow-origin"), "https://haebomlab.private-apps.tossmini.com");
+    assert.equal(headers.get("access-control-allow-origin"), "https://haebomstudio.private-apps.tossmini.com");
     assert.equal(headers.get("access-control-allow-headers"), "Content-Type, Authorization");
     assert.equal(devEchoAllowed({ NODE_ENV: "production", HAEBOM_AUTH_DEV_ECHO: "1" }), false);
     assert.equal(devEchoAllowed({}), false);
